@@ -255,8 +255,11 @@ export function buildActualizarContactoTool({ currentUser }: ChatToolContext) {
         const data: Record<string, unknown> = {};
         if (args.nombre !== undefined) data.nombre = args.nombre.trim();
         if (args.cargo !== undefined) data.cargo = args.cargo?.trim() || null;
-        if (args.email !== undefined)
+        if (args.email !== undefined) {
           data.email = args.email?.trim().toLowerCase() || null;
+          // Email nuevo → pendiente de sincronizar su correo histórico.
+          if (data.email !== prev.email) data.emailBackfillAt = null;
+        }
         if (args.telefono !== undefined)
           data.telefono = args.telefono?.trim() || null;
         if (args.notas !== undefined) data.notas = args.notas?.trim() || null;

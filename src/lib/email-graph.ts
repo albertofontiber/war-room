@@ -94,6 +94,48 @@ export function recipientsOf(item: SentItem): string[] {
   return Array.from(uniq);
 }
 
+/**
+ * Enviados de `upn` en los que `email` figura como destinatario (To, CC o
+ * BCC), con `sentDateTime > since`. Para el backfill histórico de un contacto:
+ * listar Enviados completos desde enero no cabe en una función serverless, así
+ * que se busca por destinatario con `$search` (KQL `recipients:`).
+ *
+ * Graph no admite `$search` junto a `$filter`/`$orderby`: la fecha se filtra y
+ * se ordena en memoria. La búsqueda es por texto, así que se comprueba que la
+ * dirección aparezca de verdad entre los destinatarios.
+ */
+export async function searchSentItemsByRecipient(
+  upn: string,
+  email: string,
+  since: Date
+): Promise<SentItem[]> {
+  const target = email.toLowerCase();
+  const search = encodeURIComponent(`"recipients:${target.replace(/"/g, "")}"`);
+  let nextUrl: string | null =
+    `/users/${encodeURIComponent(upn)}/mailFolders/SentItems/messages` +
+    `?$select=${SELECT_FIELDS}&$search=${search}&$top=50`;
+
+  const all: SentItem[] = [];
+  while (nextUrl) {
+    type GraphResponse = {
+      value: SentItem[];
+      "@odata.nextLink"?: string;
+    };
+    const json: GraphResponse = await graphFetch(nextUrl);
+    all.push(...json.value);
+    nextUrl = json["@odata.nextLink"] ?? null;
+  }
+  const sinceMs = since.getTime();
+  return all
+    .filter(
+      (m) =>
+        !isMeetingMessage(m) &&
+        new Date(m.sentDateTime).getTime() > sinceMs &&
+        recipientsOf(m).includes(target)
+    )
+    .sort((a, b) => a.sentDateTime.localeCompare(b.sentDateTime));
+}
+
 // ─── Mensajes recibidos (emails entrantes) ─────────────────────────────────
 
 export type ReceivedMessage = {

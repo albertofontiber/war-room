@@ -1,0 +1,38 @@
+# Sincroniza el correo histórico de los contactos pendientes — complemento de
+# email-tasks-cron.
+#
+# email-tasks solo ve correo nuevo desde su cursor. Cuando se da de alta un
+# contacto (o se le cambia el email) queda pendiente, y este job busca en los
+# buzones lo que ya se había hablado con él. Sin pendientes, cada ronda es una
+# sola consulta a BD.
+#
+# Setup requerido en el repo:
+#   - Secret `CRON_SECRET` (Settings → Secrets and variables → Actions). Mismo
+#     valor que la env var de Vercel. Compartido con email-tasks-cron.
+#
+# El endpoint es idempotente (dedup por internetMessageId y marca por
+# contacto): si una ronda se corta o se solapa con otra, no duplica tareas.
+
+name: email-backfill-cron
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Hit /api/cron/email-backfill
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET no configurado en repo secrets"
+            exit 1
+          fi
+          curl --fail-with-body -sS -X GET \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://warroom.fontiber.com/api/cron/email-backfill"

@@ -117,6 +117,7 @@ Laterales: on_hold, muerto
 - Sin periodo especificado, contestar sobre el histórico disponible indicando su alcance. La fecha de la conversación se añade por petición, fuera del bloque estático cacheado.
 - El chat conserva el hilo por usuario. Se autentica como admin; los tools de tareas/contactos/etapas reciben el usuario actual.
 - Microsoft Graph ingesta correo saliente y entrante de contactos, y eventos de calendario. Los eventos recurrentes se tratan como serie, no una tarea por ocurrencia. Deduplicar por identificadores de origen y conservar ediciones manuales de tareas.
+- El cron de correo solo ve mensajes nuevos. El histórico de un contacto se sincroniza aparte (`email-backfill`) mientras `Contacto.emailBackfillAt` sea `null`. Todo flujo que cree un contacto o cambie su email debe dejarlo a `null` para que se recupere su correo anterior.
 - Inicializar Resend dentro de las funciones de envío. Los remitentes y las URLs se configuran por entorno; no copiar secretos a documentación.
 - Un aviso con correo a varios admins necesita su preferencia en `src/lib/avisos-email.ts` (columna `User.email*`, apagada por defecto) y se envía con `notifyAdmins({ email: "<preferencia>" })`. No mandar correos a todos los admins sin que puedan desactivarlos en Mi cuenta.
 

@@ -22,6 +22,7 @@ const JOB_LABELS: Record<string, string> = {
   "task-digest": "Digest de tareas",
   "target-docs-check": "Documentación de targets",
   "email-tasks": "Correo → tareas",
+  "email-backfill": "Correo histórico de contactos",
   "calendar-tasks": "Calendario → tareas",
   registros: "Registros del sector",
 };

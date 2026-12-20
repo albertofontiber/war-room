@@ -4,8 +4,19 @@
  * (listSentItemsSince, getMessageBody, …) se validan manualmente tras desplegar.
  */
 
-import { describe, expect, it } from "vitest";
-import { trimQuotedThread, bodyToPlainText } from "./email-graph";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const graphFetchMock = vi.fn();
+vi.mock("@/lib/graph-auth", () => ({
+  graphFetch: (...a: unknown[]) => graphFetchMock(...a),
+}));
+
+import {
+  trimQuotedThread,
+  bodyToPlainText,
+  searchSentItemsByRecipient,
+  type SentItem,
+} from "./email-graph";
 
 describe("trimQuotedThread", () => {
   it("recorta la cabecera de email citado de Outlook (From:/Sent:/…)", () => {
@@ -111,5 +122,78 @@ describe("bodyToPlainText", () => {
       content: "<p>Hola Néstor</p>",
     });
     expect(r).toBe("Hola Néstor");
+  });
+});
+
+describe("searchSentItemsByRecipient", () => {
+  const SINCE = new Date("2026-01-01T00:00:00Z");
+
+  function sent(
+    id: string,
+    sentDateTime: string,
+    to: string[],
+    extra: Partial<SentItem> = {}
+  ): SentItem {
+    return {
+      id,
+      internetMessageId: `<${id}@fontiber.com>`,
+      subject: id,
+      sentDateTime,
+      toRecipients: to.map((address) => ({ emailAddress: { name: null, address } })),
+      ccRecipients: [],
+      bccRecipients: [],
+      ...extra,
+    };
+  }
+
+  beforeEach(() => {
+    graphFetchMock.mockReset();
+  });
+
+  it("busca en Enviados por destinatario y sigue la paginación", async () => {
+    graphFetchMock
+      .mockResolvedValueOnce({
+        value: [sent("b", "2026-11-05T10:00:00Z", ["JCalavia@broseta.com"])],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page",
+      })
+      .mockResolvedValueOnce({
+        value: [sent("a", "2026-09-01T10:00:00Z", ["jcalavia@broseta.com"])],
+      });
+
+    const items = await searchSentItemsByRecipient(
+      "gabriel@fontiber.com",
+      "jcalavia@broseta.com",
+      SINCE
+    );
+
+    const firstUrl = graphFetchMock.mock.calls[0][0] as string;
+    expect(firstUrl).toContain("/users/gabriel%40fontiber.com/mailFolders/SentItems/messages");
+    expect(firstUrl).toContain(
+      `$search=${encodeURIComponent('"recipients:jcalavia@broseta.com"')}`
+    );
+    expect(graphFetchMock.mock.calls[1][0]).toBe("https://graph.microsoft.com/v1.0/next-page");
+    // Orden cronológico ascendente.
+    expect(items.map((m) => m.id)).toEqual(["a", "b"]);
+  });
+
+  it("descarta reuniones, correos anteriores a `since` y coincidencias sin el destinatario", async () => {
+    graphFetchMock.mockResolvedValueOnce({
+      value: [
+        sent("ok", "2026-10-01T10:00:00Z", ["jcalavia@broseta.com"]),
+        sent("viejo", "2025-12-20T10:00:00Z", ["jcalavia@broseta.com"]),
+        sent("reunion", "2026-10-02T10:00:00Z", ["jcalavia@broseta.com"], {
+          "@odata.type": "#microsoft.graph.eventMessageRequest",
+        }),
+        sent("otro", "2026-10-03T10:00:00Z", ["calavia@otra.com"]),
+      ],
+    });
+
+    const items = await searchSentItemsByRecipient(
+      "gabriel@fontiber.com",
+      "jcalavia@broseta.com",
+      SINCE
+    );
+
+    expect(items.map((m) => m.id)).toEqual(["ok"]);
   });
 });

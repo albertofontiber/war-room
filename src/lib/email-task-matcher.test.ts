@@ -21,6 +21,8 @@ const tareaCreateMock = vi.fn();
 const ingestCreateMock = vi.fn();
 const auditLogMock = vi.fn();
 const getMessageBodyMock = vi.fn();
+const searchSentMock = vi.fn();
+const listReceivedMock = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -50,8 +52,13 @@ vi.mock("@/lib/email-graph", async () => {
   const actual = await vi.importActual<typeof import("./email-graph")>(
     "./email-graph"
   );
-  // getMessageBody se mockea — los tests no deben pegar a Microsoft Graph.
-  return { ...actual, getMessageBody: (...a: unknown[]) => getMessageBodyMock(...a) };
+  // Lo que pega a Microsoft Graph se mockea — los tests no salen a la red.
+  return {
+    ...actual,
+    getMessageBody: (...a: unknown[]) => getMessageBodyMock(...a),
+    searchSentItemsByRecipient: (...a: unknown[]) => searchSentMock(...a),
+    listReceivedMessagesSince: (...a: unknown[]) => listReceivedMock(...a),
+  };
 });
 
 import { __testing__ } from "./email-task-matcher";
@@ -462,5 +469,108 @@ describe("ingestReceivedMessage (vía mock de prisma)", () => {
     const item = makeReceivedMessage({ from: "erik@extinorte.com" });
     const r = await ingestReceivedMessage(item, "alberto@fontiber.com");
     expect(r).toEqual({ created: false, matched: true });
+  });
+});
+
+describe("backfillContactEmails", () => {
+  const SINCE = new Date("2026-01-01T00:00:00Z");
+  const UPNS = ["alberto@fontiber.com", "gabriel@fontiber.com"];
+  let backfillContactEmails: typeof import("./email-task-matcher")["backfillContactEmails"];
+
+  beforeEach(async () => {
+    findUniqueMock.mockReset();
+    findManyMock.mockReset();
+    txMock.mockReset();
+    tareaCreateMock.mockReset();
+    ingestCreateMock.mockReset();
+    auditLogMock.mockReset();
+    auditLogMock.mockResolvedValue(undefined);
+    getMessageBodyMock.mockReset();
+    getMessageBodyMock.mockResolvedValue(null);
+    searchSentMock.mockReset();
+    listReceivedMock.mockReset();
+    txMock.mockImplementation((cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        tarea: { create: (...a: unknown[]) => tareaCreateMock(...a) },
+        emailIngest: { create: (...a: unknown[]) => ingestCreateMock(...a) },
+      })
+    );
+    findManyMock.mockResolvedValue([
+      { id: 71, email: "jcalavia@broseta.com", empresaId: 1223, nombre: "Jesús Calavia" },
+    ]);
+    tareaCreateMock.mockResolvedValue({ id: 1, titulo: "x" });
+    ingestCreateMock.mockResolvedValue({});
+    const mod = await import("./email-task-matcher");
+    backfillContactEmails = mod.backfillContactEmails;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("busca enviados y recibidos del contacto en cada buzón desde `since`", async () => {
+    searchSentMock.mockResolvedValue([]);
+    listReceivedMock.mockResolvedValue([]);
+
+    await backfillContactEmails("JCalavia@Broseta.com", UPNS, SINCE);
+
+    expect(searchSentMock).toHaveBeenCalledTimes(2);
+    expect(searchSentMock).toHaveBeenCalledWith("alberto@fontiber.com", "jcalavia@broseta.com", SINCE);
+    expect(searchSentMock).toHaveBeenCalledWith("gabriel@fontiber.com", "jcalavia@broseta.com", SINCE);
+    expect(listReceivedMock).toHaveBeenCalledWith("gabriel@fontiber.com", SINCE, {
+      fromEmails: ["jcalavia@broseta.com"],
+    });
+  });
+
+  it("crea las tareas que faltan y cuenta las ya ingeridas", async () => {
+    // Enviado nuevo en el buzón de Gabriel; recibido ya ingerido por el cron.
+    searchSentMock.mockImplementation(async (upn: string) =>
+      upn === "gabriel@fontiber.com"
+        ? [makeItem({ internetMessageId: "<s1@x>", to: ["jcalavia@broseta.com"] })]
+        : []
+    );
+    listReceivedMock.mockImplementation(async (upn: string) =>
+      upn === "alberto@fontiber.com"
+        ? [makeReceivedMessage({ internetMessageId: "<r1@x>", from: "jcalavia@broseta.com" })]
+        : []
+    );
+    findUniqueMock.mockImplementation(async ({ where }: { where: { internetMessageId: string } }) =>
+      where.internetMessageId === "<r1@x>" ? { id: 5 } : null
+    );
+
+    const stats = await backfillContactEmails("jcalavia@broseta.com", UPNS, SINCE);
+
+    expect(stats).toEqual({
+      sentFound: 1,
+      receivedFound: 1,
+      tareasCreated: 1,
+      alreadyIngested: 1,
+      errors: 0,
+    });
+    expect(ingestCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          internetMessageId: "<s1@x>",
+          upn: "gabriel@fontiber.com",
+          direction: "saliente",
+          contactoId: 71,
+          empresaId: 1223,
+        }),
+      })
+    );
+  });
+
+  it("un buzón que falla cuenta como error sin cortar el resto", async () => {
+    searchSentMock.mockImplementation(async (upn: string) => {
+      if (upn === "alberto@fontiber.com") throw new Error("Graph 503");
+      return [];
+    });
+    listReceivedMock.mockResolvedValue([]);
+
+    const stats = await backfillContactEmails("jcalavia@broseta.com", UPNS, SINCE);
+
+    expect(stats.errors).toBe(1);
+    expect(listReceivedMock).toHaveBeenCalledTimes(2);
+    expect(searchSentMock).toHaveBeenCalledTimes(2);
   });
 });
