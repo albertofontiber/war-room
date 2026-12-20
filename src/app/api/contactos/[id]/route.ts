@@ -40,12 +40,20 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     const data = parsed.data;
     // Normalización: email "" → null en BD para que el matcher no falle al
     // comparar strings vacíos como recipient.
+    const nextEmail =
+      data.email !== undefined
+        ? data.email && data.email.length > 0
+          ? data.email
+          : null
+        : undefined;
+    // Un email nuevo vuelve a dejar el contacto pendiente de sincronizar su
+    // correo histórico (cron email-backfill).
+    const emailChanged = nextEmail !== undefined && nextEmail !== prev.email;
     const updatePayload = {
       ...(data.nombre !== undefined ? { nombre: data.nombre } : {}),
       ...(data.cargo !== undefined ? { cargo: data.cargo ?? null } : {}),
-      ...(data.email !== undefined
-        ? { email: data.email && data.email.length > 0 ? data.email : null }
-        : {}),
+      ...(nextEmail !== undefined ? { email: nextEmail } : {}),
+      ...(emailChanged ? { emailBackfillAt: null } : {}),
       ...(data.telefono !== undefined ? { telefono: data.telefono ?? null } : {}),
       ...(data.notas !== undefined ? { notas: data.notas ?? null } : {}),
     };

@@ -25,9 +25,12 @@ Horarios en **UTC**, definidos en `vercel.json` y `.github/workflows/`. En Europ
 | Vincular/crear documentación | Vercel | Lunes 07:30 | `/api/cron/target-docs-check` |
 | Cepreven, seguridad privada y RIPCI | Vercel | Día 1 de cada mes 08:00 | `/api/cron/registros` |
 | Correo de contactos: entrada y salida | GitHub Actions | Cada 15 minutos | `/api/cron/email-tasks` |
+| Correo histórico de contactos nuevos | GitHub Actions | Cada 30 minutos | `/api/cron/email-backfill` |
 | Calendario | GitHub Actions | Cada 30 minutos | `/api/cron/calendar-tasks` |
 
 Todos exigen bearer `CRON_SECRET` y fallan cerrados si falta la variable. Correo y calendario deduplican por cursores e identificadores de origen. Sus workflows permiten backfill manual con ventana explícita; revisar el alcance antes de dispararlo.
+
+El cron de correo solo ve mensajes posteriores a su cursor. Para no perder lo hablado antes de dar de alta a un interlocutor, `Contacto.emailBackfillAt = null` marca los contactos con el histórico pendiente: los nuevos y aquellos a los que se les cambia el email desde la ficha o el chat. `email-backfill` busca en los buzones de `EMAIL_TASK_OWNER_UPNS` los enviados al contacto y los recibidos de él desde `EMAIL_BACKFILL_SINCE` (por defecto, 1 de enero de 2026), crea las tareas como el cron en vivo y no toca sus cursores. Un contacto solo se marca como sincronizado si todos los buzones se leyeron sin error; si no, se reintenta en la siguiente ronda. Para volver a sincronizar uno, basta con poner su `emailBackfillAt` a `null`. La migración `20261221120000_contacto_email_backfill` deja pendientes todos los contactos existentes: repasarlos es idempotente y recupera lo que faltara de los creados o editados después del backfill de mayo.
 
 El resumen diario se dirige a usuarios activos con `emailDiario=true`; el aviso mensual de registros, a `emailRegistros=true`, la creación de carpetas/páginas (incluido el repaso semanal), a `emailCarpetas=true`, y las propuestas de finders, a `emailPropuestas=true`. Cada usuario los gestiona en Mi cuenta y están apagados para las cuentas nuevas. `SUMMARY_EMAIL_TO` y `NOTIFICATION_EMAIL_TO` ya no gobiernan esa selección. El digest incluye tareas sin asignar cuyo autor sea admin, y puede incluir actividad de finders. No reintroducir Pipedrive ni un cron semanal independiente de Cepreven: ambos modelos de operación quedaron sustituidos.
 

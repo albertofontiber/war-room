@@ -35,6 +35,7 @@ import { log } from "@/lib/logger";
 import {
   listSentItemsSince,
   listReceivedMessagesSince,
+  searchSentItemsByRecipient,
   getMessageBody,
   recipientsOf,
   senderOf,
@@ -350,6 +351,70 @@ export async function ingestUpn(
     });
     stats.newSentCursor = lastSent;
     stats.newReceivedCursor = lastReceived;
+  }
+
+  return stats;
+}
+
+// ─── Backfill histórico de un contacto ─────────────────────────────────────
+
+export type ContactBackfillStats = {
+  sentFound: number;
+  receivedFound: number;
+  tareasCreated: number;
+  alreadyIngested: number;
+  errors: number;
+};
+
+/**
+ * Sincroniza el correo histórico de un contacto: busca en cada buzón de `upns`
+ * los enviados a `email` y los recibidos de `email` desde `since`, y los pasa
+ * por la misma ingesta que el cron en vivo (dedup por internetMessageId,
+ * atribución al Contacto que matchea, cuerpo solo de lo que entra al CRM).
+ *
+ * No toca los cursores del cron: solo rellena hacia atrás. Idempotente:
+ * repetirlo no duplica tareas. `errors > 0` indica que algún buzón no se pudo
+ * leer entero y el contacto debe quedarse pendiente para reintentarlo.
+ */
+export async function backfillContactEmails(
+  email: string,
+  upns: string[],
+  since: Date
+): Promise<ContactBackfillStats> {
+  const stats: ContactBackfillStats = {
+    sentFound: 0,
+    receivedFound: 0,
+    tareasCreated: 0,
+    alreadyIngested: 0,
+    errors: 0,
+  };
+  const target = email.toLowerCase();
+
+  const apply = (result: { created: boolean; matched: boolean }) => {
+    if (result.created) stats.tareasCreated++;
+    else if (result.matched) stats.alreadyIngested++;
+  };
+
+  for (const upn of upns) {
+    try {
+      const sent = await searchSentItemsByRecipient(upn, target, since);
+      stats.sentFound += sent.length;
+      for (const item of sent) apply(await ingestSentItem(item, upn));
+    } catch (err) {
+      log.error("email-task-matcher:backfillSent", err, { upn });
+      stats.errors++;
+    }
+
+    try {
+      const received = await listReceivedMessagesSince(upn, since, {
+        fromEmails: [target],
+      });
+      stats.receivedFound += received.length;
+      for (const item of received) apply(await ingestReceivedMessage(item, upn));
+    } catch (err) {
+      log.error("email-task-matcher:backfillReceived", err, { upn });
+      stats.errors++;
+    }
   }
 
   return stats;

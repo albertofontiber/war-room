@@ -21,6 +21,7 @@ export const CRON_JOBS = {
   taskDigest: "task-digest",
   targetDocsCheck: "target-docs-check",
   emailTasks: "email-tasks",
+  emailBackfill: "email-backfill",
   calendarTasks: "calendar-tasks",
   // Los tres registros del sector (Cepreven, seguridad privada y RIPCI) van
   // en un solo job para que las novedades lleguen en un único aviso.
